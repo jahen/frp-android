@@ -78,6 +78,8 @@ public class HomeFragment extends Fragment {
     private Unbinder bind;
     private FileListAdapter listAdapter;
     private ItemTouchHelper itemTouchHelper;
+    private final Runnable loadDataRunnable = this::getData;
+    private Disposable getDataDisposable;
 
 
     public View onCreateView(@NonNull LayoutInflater inflater,
@@ -221,7 +223,7 @@ public class HomeFragment extends Fragment {
         });
 
 
-        recyclerView.postDelayed(this::getData, 1500);
+        recyclerView.postDelayed(loadDataRunnable, 1500);
         
         // 监听导入导出事件
         LiveEventBus.get(EVENT_EXPORT_CONFIGS, Boolean.class).observe(this, ignore -> exportConfigs());
@@ -401,7 +403,14 @@ public class HomeFragment extends Fragment {
     }
 
     private void getData() {
-        FrpcDatabase.getInstance(getContext())
+        Context ctx = getContext();
+        if (ctx == null || refreshView == null) {
+            return;
+        }
+        if (getDataDisposable != null && !getDataDisposable.isDisposed()) {
+            getDataDisposable.dispose();
+        }
+        FrpcDatabase.getInstance(ctx.getApplicationContext())
                 .configDao()
                 .getAll()
                 .subscribeOn(Schedulers.io())
@@ -409,21 +418,30 @@ public class HomeFragment extends Fragment {
                 .subscribe(new SingleObserver<List<Config>>() {
                     @Override
                     public void onSubscribe(@NonNull Disposable d) {
-                        refreshView.setRefreshing(true);
+                        getDataDisposable = d;
+                        if (refreshView != null) {
+                            refreshView.setRefreshing(true);
+                        }
                         MainActivity.homeFrmtIsRdy=true;
                     }
 
                     @Override
                     public void onSuccess(@NonNull List<Config> configs) {
-                        refreshView.setRefreshing(false);
-                        listAdapter.setList(configs);
+                        if (refreshView != null) {
+                            refreshView.setRefreshing(false);
+                        }
+                        if (listAdapter != null) {
+                            listAdapter.setList(configs);
+                        }
                         flushConfigsToFilesAsync(configs);
                         MainActivity.homeFrmtIsRdy=true;
                     }
 
                     @Override
                     public void onError(@NonNull Throwable e) {
-                        refreshView.setRefreshing(false);
+                        if (refreshView != null) {
+                            refreshView.setRefreshing(false);
+                        }
                         MainActivity.homeFrmtIsRdy=true;
                     }
                 });
@@ -456,6 +474,13 @@ public class HomeFragment extends Fragment {
 
     @Override
     public void onDestroyView() {
+        if (recyclerView != null) {
+            recyclerView.removeCallbacks(loadDataRunnable);
+        }
+        if (getDataDisposable != null && !getDataDisposable.isDisposed()) {
+            getDataDisposable.dispose();
+            getDataDisposable = null;
+        }
         super.onDestroyView();
         bind.unbind();
     }
